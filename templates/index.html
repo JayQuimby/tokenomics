@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+<style>
+  html, body { margin: 0; padding: 0; background: #F2F2EE; }
+  * { box-sizing: border-box; }
+  input[type="number"] { -moz-appearance: textfield; }
+  input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; }
+</style>
+<script src="{{ url_for('static', filename='support.js') }}"></script>
+</head>
+<body>
+{% raw %}
+<x-dc>
+<div data-screen-label="TPS Calculator" style="font-family: 'IBM Plex Sans', sans-serif; color: #1B1B18; padding: 26px 30px 60px; max-width: 1560px; margin: 0 auto;">
+
+  <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; flex-wrap: wrap;">
+    <div>
+      <h1 style="font-size: 21px; font-weight: 700; margin: 0; letter-spacing: -0.01em;">Cluster TPS Calculator</h1>
+      <p style="margin: 4px 0 0; font-size: 13px; color: #6B6B64;">Roofline projection of LLM serving throughput — saturated continuous batching, conservative defaults. Every number is auditable below.</p>
+    </div>
+    <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #3D3D38; background: #E9E9E3; border: 1px solid #DCDCD5; border-radius: 6px; padding: 6px 12px;">{{ summary }}</div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: 330px 1fr; gap: 20px; align-items: start;">
+
+    <div style="display: flex; flex-direction: column; gap: 16px;">
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64;">Cluster</div>
+          <button onClick="{{ loadPreset }}" style="font-family: 'IBM Plex Sans', sans-serif; font-size: 11px; font-weight: 600; color: #0E5C4C; background: #E7F2EE; border: 1px solid #C9E2DA; border-radius: 5px; padding: 4px 9px; cursor: pointer;" style-hover="background: #DBEBE5;">Reset to GB300</button>
+        </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px;">
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;" title="GPUs in one NVL72 rack (one NVLink domain). Tensor-parallel groups must fit inside a single rack.">GPUs per rack
+            <input type="number" data-f="gpus" value="{{ c.gpus }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #0E5C4C; font-weight: 600;" title="Number of NVL72 racks / clusters available. Replicas scale linearly with this; TP groups stay within one rack.">Racks (NVL72) ×
+            <input type="number" data-f="racks" value="{{ c.racks }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #0E5C4C; font-weight: 600; padding: 6px 8px; border: 1px solid #C9E2DA; border-radius: 6px; width: 100%; background: #F0F7F4;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;" title="Tensor parallelism: how many GPUs one copy of the model is split across. The cluster runs ⌊total GPUs ÷ this⌋ independent replicas.">GPUs per model copy
+            <input type="number" data-f="tp" value="{{ c.tp }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">FP16/BF16 TFLOPS
+            <input type="number" data-f="fp16" value="{{ c.fp16 }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">FP8 TFLOPS
+            <input type="number" data-f="fp8" value="{{ c.fp8 }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">FP4 TFLOPS
+            <input type="number" data-f="fp4" value="{{ c.fp4 }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">INT8 TOPS
+            <input type="number" data-f="int8" value="{{ c.int8 }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">HBM per GPU (GB)
+            <input type="number" data-f="hbm" value="{{ c.hbm }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">HBM BW (TB/s)
+            <input type="number" data-f="bw" value="{{ c.bw }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">NVLink GB/s (unidir)
+            <input type="number" data-f="nvl" value="{{ c.nvl }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">Max batch / replica
+            <input type="number" data-f="maxB" value="{{ c.maxB }}" onChange="{{ onCluster }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+        </div>
+        <p style="font-size: 11px; color: #8A8A82; line-height: 1.5; margin: 12px 0 0;">Grounded in the official GB300 NVL72 datasheet (dense / no-sparsity, per GPU = rack ÷ 72): FP16 2,500 · FP8 5,000 TFLOPS, 288 GB HBM3e @ 8 TB/s, NVLink5 900 GB/s. Total GPUs = per-rack × racks; replicas scale per rack. INT8 set to the FP8 rate — the datasheet's lower INT8 figure looks deprioritized on Blackwell Ultra, so verify for your SKU. Max batch caps concurrency for latency; 0 = unlimited.</p>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64; margin-bottom: 14px;">Users &amp; workload</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px;">
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">Max users (theoretical)
+            <input type="number" data-f="uMax" value="{{ w.uMax }}" onChange="{{ onWork }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">Avg concurrent users
+            <input type="number" data-f="uAvg" value="{{ w.uAvg }}" onChange="{{ onWork }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">Peak burst (×avg)
+            <input type="number" data-f="burst" value="{{ w.burst }}" onChange="{{ onWork }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">Turns / conversation
+            <input type="number" data-f="turns" value="{{ w.turns }}" onChange="{{ onWork }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+        </div>
+        <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 14px 0 0; padding: 11px 13px; background: #F6F6F2; border: 1px solid #EAEAE3; border-radius: 8px;">
+          <div style="font-size: 11px; color: #6B6B64; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;">Peak concurrent</div>
+          <div style="text-align: right;">
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 18px; font-weight: 600; color: {{ peakColor }};">{{ peakUsers }}</div>
+            <div style="font-size: 10px; color: #8A8A82; margin-top: 2px;">{{ peakNote }}</div>
+          </div>
+        </div>
+        <div style="font-size: 11px; font-weight: 600; color: #6B6B64; margin: 15px 0 9px;">User mix — bursty intensity by think time</div>
+        <div style="display: flex; flex-direction: column; gap: 8px;">
+          <sc-for list="{{ tiers }}" as="t" hint-placeholder-count="3">
+            <div style="display: grid; grid-template-columns: 86px 1fr 1fr; gap: 9px; align-items: center;">
+              <span style="display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: #3D3D38;"><span style="width: 8px; height: 8px; border-radius: 2px; background: {{ t.color }};"></span>{{ t.name }}</span>
+              <label style="display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: #8A8A82;">share
+                <input type="number" data-ti="{{ t.idx }}" data-f="share" value="{{ t.share }}" onChange="{{ onTier }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #1B1B18; padding: 4px 6px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; min-width: 0; background: #FCFCFA;">%
+              </label>
+              <label style="display: flex; align-items: center; gap: 5px; font-size: 10.5px; color: #8A8A82;">think
+                <input type="number" data-ti="{{ t.idx }}" data-f="think" value="{{ t.think }}" onChange="{{ onTier }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #1B1B18; padding: 4px 6px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; min-width: 0; background: #FCFCFA;">s
+              </label>
+            </div>
+          </sc-for>
+        </div>
+        <p style="font-size: 11px; color: #8A8A82; line-height: 1.5; margin: 12px 0 0;">Peak concurrent = min(max, avg × burst). Duty cycle = the fraction of a session a request is actually on the GPU — heavy users think briefly (more in-flight load), light users idle between turns. Demand competes against the cluster's batch slots.</p>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64; margin-bottom: 14px;">Efficiency assumptions</div>
+        <div style="display: flex; flex-direction: column; gap: 13px;">
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px;"><span style="color: #6B6B64; font-weight: 500;">MFU — prefill</span><span style="font-family: 'IBM Plex Mono', monospace; color: #1B1B18;">{{ e.mfuPreLbl }}</span></div>
+            <input type="range" min="0.1" max="0.7" step="0.01" data-f="mfuPre" value="{{ e.mfuPre }}" onChange="{{ onEff }}" style="width: 100%; accent-color: #0E5C4C;">
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px;"><span style="color: #6B6B64; font-weight: 500;">MFU — decode</span><span style="font-family: 'IBM Plex Mono', monospace; color: #1B1B18;">{{ e.mfuDecLbl }}</span></div>
+            <input type="range" min="0.05" max="0.6" step="0.01" data-f="mfuDec" value="{{ e.mfuDec }}" onChange="{{ onEff }}" style="width: 100%; accent-color: #0E5C4C;">
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px;"><span style="color: #6B6B64; font-weight: 500;">MBU — HBM bandwidth utilization</span><span style="font-family: 'IBM Plex Mono', monospace; color: #1B1B18;">{{ e.mbuLbl }}</span></div>
+            <input type="range" min="0.3" max="0.9" step="0.01" data-f="mbu" value="{{ e.mbu }}" onChange="{{ onEff }}" style="width: 100%; accent-color: #0E5C4C;">
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px;"><span style="color: #6B6B64; font-weight: 500;">Memory overhead (activations, frag.)</span><span style="font-family: 'IBM Plex Mono', monospace; color: #1B1B18;">{{ e.ovhLbl }}</span></div>
+            <input type="range" min="0" max="0.3" step="0.01" data-f="ovh" value="{{ e.ovh }}" onChange="{{ onEff }}" style="width: 100%; accent-color: #0E5C4C;">
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px;"><span style="color: #6B6B64; font-weight: 500;">NVLink efficiency (all-reduce)</span><span style="font-family: 'IBM Plex Mono', monospace; color: #1B1B18;">{{ e.nvlEffLbl }}</span></div>
+            <input type="range" min="0.3" max="0.95" step="0.01" data-f="nvlEff" value="{{ e.nvlEff }}" onChange="{{ onEff }}" style="width: 100%; accent-color: #0E5C4C;">
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <div style="display: flex; justify-content: space-between; font-size: 11.5px;"><span style="color: #6B6B64; font-weight: 500;">Cluster utilization (load balance)</span><span style="font-family: 'IBM Plex Mono', monospace; color: #1B1B18;">{{ e.utilLbl }}</span></div>
+            <input type="range" min="0.5" max="1" step="0.01" data-f="util" value="{{ e.util }}" onChange="{{ onEff }}" style="width: 100%; accent-color: #0E5C4C;">
+          </div>
+        </div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #0E5C4C; margin-bottom: 4px;">NIM / TensorRT-LLM tuning</div>
+        <p style="font-size: 11px; color: #8A8A82; line-height: 1.5; margin: 0 0 14px;">Throughput multipliers a NIM (TensorRT-LLM) deployment gains over a generic vLLM baseline. Applied per model via each card's <b>Serving stack</b>. Conservative defaults — adjust to your measured numbers.</p>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px;">
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;" title="TensorRT-LLM optimized GEMMs, fused attention, CUDA graphs, in-flight batching vs generic vLLM.">Decode gain (×)
+            <input type="number" step="0.05" data-f="decGain" value="{{ nim.decGain }}" onChange="{{ onNim }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;" title="Optimized attention kernels + chunked prefill.">Prefill gain (×)
+            <input type="number" step="0.05" data-f="preGain" value="{{ nim.preGain }}" onChange="{{ onNim }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;" title="Extra multiplier applied only to Nemotron models — NVIDIA co-designs them for this exact hardware (kernels, quantization, FP4). Auto-detected by model name.">Nemotron bonus (×)
+            <input type="number" step="0.05" data-f="nemoBonus" value="{{ nim.nemoBonus }}" onChange="{{ onNim }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #0E5C4C; font-weight: 600; padding: 6px 8px; border: 1px solid #C9E2DA; border-radius: 6px; width: 100%; background: #F0F7F4;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;" title="Speculative decoding decode gain — only applied to models set to 'NIM + speculative'. Helps most below saturation; conservative at saturated batch.">Spec. decode (×)
+            <input type="number" step="0.05" data-f="specGain" value="{{ nim.specGain }}" onChange="{{ onNim }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+        </div>
+        <p style="font-size: 11px; color: #8A8A82; line-height: 1.5; margin: 12px 0 0;">Defaults reflect typical TensorRT-LLM-over-vLLM gains (decode ~1.5×, prefill ~1.4×). Nemotron models get the bonus on top. Speculative decoding mainly helps latency-bound (low-batch) serving — at our saturated-batch assumption it's optimistic, so treat it as an upper bound.</p>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64; margin-bottom: 14px;">Cost &amp; power</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px;">
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">Electricity ($/kWh)
+            <input type="number" step="0.01" data-f="rate" value="{{ p.rate }}" onChange="{{ onPower }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;">Power / rack (kW)
+            <input type="number" data-f="rackKW" value="{{ p.rackKW }}" onChange="{{ onPower }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;" title="Power Usage Effectiveness — facility overhead (cooling, power conversion). 1.0 = none; liquid-cooled AI halls ~1.1–1.3.">PUE (cooling overhead)
+            <input type="number" step="0.05" data-f="pue" value="{{ p.pue }}" onChange="{{ onPower }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+          <label style="display: flex; flex-direction: column; gap: 4px; font-size: 11.5px; color: #6B6B64; font-weight: 500;" title="Billed hours per month. 730 = 24/7. Lower it to model business-hours-only operation.">Hours / month
+            <input type="number" data-f="hours" value="{{ p.hours }}" onChange="{{ onPower }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #1B1B18; padding: 6px 8px; border: 1px solid #D8D8D2; border-radius: 6px; width: 100%; background: #FCFCFA;">
+          </label>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 13px;">
+          <div style="display: flex; justify-content: space-between; font-size: 11.5px;"><span style="color: #6B6B64; font-weight: 500;" title="Floor of facility power drawn even when idle — cooling, CPUs, networking, leakage.">Idle power floor</span><span style="font-family: 'IBM Plex Mono', monospace; color: #1B1B18;">{{ p.idle }}%</span></div>
+          <input type="range" min="0" max="80" step="1" data-f="idle" value="{{ p.idle }}" onChange="{{ onPower }}" style="width: 100%; accent-color: #0E5C4C;">
+        </div>
+        <div style="margin-top: 13px; padding: 11px 13px; background: #F6F6F2; border: 1px solid #EAEAE3; border-radius: 8px;">
+          <div style="font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #6B6B64; margin-bottom: 3px;">Facility ceiling</div>
+          <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18;">{{ powerReadout }}</div>
+        </div>
+        <p style="font-size: 11px; color: #8A8A82; line-height: 1.5; margin: 12px 0 0;">GB300 NVL72 draws ~120 kW/rack. Power scales between the idle floor and full load with average utilization (from the avg users in Workload). Cost is per output token. Excludes hardware capex, staff, and network egress.</p>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64; margin-bottom: 10px;">Method</div>
+        <ul style="margin: 0; padding-left: 16px; font-size: 12px; color: #55554F; line-height: 1.65; display: flex; flex-direction: column; gap: 6px;">
+          <li>Each model runs as replicas of one tensor-parallel (TP) group; the cluster is replicas × TP GPUs.</li>
+          <li>Batch grows until KV-cache memory or the max-batch cap binds (saturated continuous batching).</li>
+          <li>Decode step time = max(compute, HBM reads) + TP all-reduce time. Prefill is compute-bound + all-reduce.</li>
+          <li>MoE: FLOPs use <b>active</b> params; weight reads use <b>total</b> params (at high batch every expert is hit each step).</li>
+          <li>KV/token = 2 · layers · KV heads · head dim · bytes (GQA). For MLA models (DeepSeek) use the per-token override.</li>
+          <li>Conservative: dense FLOPS only, editable MFU/MBU haircuts, cluster-utilization haircut on the final number.</li>
+        </ul>
+      </div>
+
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 16px;">
+
+      <div>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64;">Models ({{ modelCount }}/16)</div>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            <select onChange="{{ addFromLibrary }}" title="Add a model from the verified spec library" style="font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; color: #0E5C4C; background: #E7F2EE; border: 1px solid #C9E2DA; border-radius: 6px; padding: 6px 10px; cursor: pointer;">
+              <option value="">+ Add from library…</option>
+              <sc-for list="{{ libNames }}" as="nm" hint-placeholder-count="6">
+                <option value="{{ nm }}">{{ nm }}</option>
+              </sc-for>
+            </select>
+            <button onClick="{{ addModel }}" style="font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; color: #FFFFFF; background: #0E5C4C; border: none; border-radius: 6px; padding: 6px 14px; cursor: pointer;" style-hover="background: #0B4A3E;">+ Blank</button>
+          </div>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px;">
+          <sc-for list="{{ models }}" as="m" hint-placeholder-count="3">
+            <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;">
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <div style="width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; background: {{ m.color }};"></div>
+                <input type="text" data-i="{{ m.idx }}" data-f="name" value="{{ m.name }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Sans', sans-serif; font-size: 13.5px; font-weight: 600; color: #1B1B18; border: 1px solid transparent; border-radius: 5px; padding: 4px 6px; flex: 1; min-width: 0; background: transparent;" style-hover="border-color: #D8D8D2;" style-focus="border-color: #0E5C4C; background: #FCFCFA; outline: none;">
+                <button data-i="{{ m.idx }}" onClick="{{ removeModel }}" title="Remove model" style="font-size: 14px; color: #9A9A92; background: none; border: none; cursor: pointer; padding: 2px 6px; line-height: 1;" style-hover="color: #B0402E;">✕</button>
+              </div>
+              <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px 10px;">
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">Total params (B)
+                  <input type="number" data-i="{{ m.idx }}" data-f="total" value="{{ m.total }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">Active params (B)
+                  <input type="number" data-i="{{ m.idx }}" data-f="active" value="{{ m.active }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">Layers
+                  <input type="number" data-i="{{ m.idx }}" data-f="layers" value="{{ m.layers }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">Hidden dim
+                  <input type="number" data-i="{{ m.idx }}" data-f="dmodel" value="{{ m.dmodel }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">KV heads
+                  <input type="number" data-i="{{ m.idx }}" data-f="kvHeads" value="{{ m.kvHeads }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">Head dim
+                  <input type="number" data-i="{{ m.idx }}" data-f="headDim" value="{{ m.headDim }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">Weights precision
+                  <select data-i="{{ m.idx }}" data-f="prec" value="{{ m.prec }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #1B1B18; padding: 5px 4px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                    <option value="fp16">FP16/BF16</option>
+                    <option value="fp8">FP8</option>
+                    <option value="fp4">FP4 (MXFP4/NVFP4)</option>
+                    <option value="int8">INT8</option>
+                  </select>
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">KV precision
+                  <select data-i="{{ m.idx }}" data-f="kvPrec" value="{{ m.kvPrec }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #1B1B18; padding: 5px 4px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                    <option value="fp16">FP16/BF16</option>
+                    <option value="fp8">FP8</option>
+                  </select>
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">KV B/tok override
+                  <input type="number" data-i="{{ m.idx }}" data-f="kvOvr" value="{{ m.kvOvr }}" onChange="{{ onModel }}" title="Exact KV-cache bytes per token (use for MLA models). 0 = computed from KV heads × head dim." style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">Avg prompt tokens
+                  <input type="number" data-i="{{ m.idx }}" data-f="prompt" value="{{ m.prompt }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #6B6B64; font-weight: 500;">Avg output tokens
+                  <input type="number" data-i="{{ m.idx }}" data-f="output" value="{{ m.output }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: #1B1B18; padding: 5px 7px; border: 1px solid #D8D8D2; border-radius: 5px; width: 100%; background: #FCFCFA;">
+                </label>
+                <label style="display: flex; flex-direction: column; gap: 3px; font-size: 10.5px; color: #0E5C4C; font-weight: 600; grid-column: span 2;" title="Serving stack. NIM = NVIDIA TensorRT-LLM optimized microservice (faster than generic vLLM). +Spec adds speculative decoding. Nemotron models get an extra co-design bonus automatically.">Serving stack
+                  <select data-i="{{ m.idx }}" data-f="stack" value="{{ m.stack }}" onChange="{{ onModel }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #0E5C4C; font-weight: 600; padding: 5px 4px; border: 1px solid #C9E2DA; border-radius: 5px; width: 100%; background: #F0F7F4;">
+                    <option value="generic">Generic (vLLM)</option>
+                    <option value="nim">NIM (TensorRT-LLM)</option>
+                    <option value="nimspec">NIM + speculative</option>
+                  </select>
+                </label>
+                <div style="display: flex; align-items: flex-end; font-size: 10.5px; color: #8A8A82; padding-bottom: 5px;">{{ m.kvNote }}</div>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64;">Results — whole cluster</div>
+          <div style="font-size: 11px; color: #8A8A82;">Click a row to audit its math</div>
+        </div>
+        <div style="display: grid; grid-template-columns: minmax(150px, 1.5fr) 110px 64px 110px 100px 100px 104px 120px; gap: 0 10px; padding: 0 10px 7px; border-bottom: 2px solid #E3E3DE; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #8A8A82;">
+          <div>Model</div><div>Status</div><div style="text-align: right;">Batch</div><div>Bound by</div><div style="text-align: right;">Tok/s / user</div><div style="text-align: right;">Prefill tok/s</div><div style="text-align: right;">Decode tok/s</div><div style="text-align: right;">E2E output tok/s</div>
+        </div>
+        <sc-for list="{{ rows }}" as="r" hint-placeholder-count="3">
+          <div data-i="{{ r.idx }}" onClick="{{ onRow }}" style="display: grid; grid-template-columns: minmax(150px, 1.5fr) 110px 64px 110px 100px 100px 104px 120px; gap: 0 10px; padding: 9px 10px; border-bottom: 1px solid #EEEEE9; cursor: pointer; align-items: center; background: {{ r.rowBg }};" style-hover="background: #F6F6F2;">
+            <div style="display: flex; align-items: center; gap: 7px; min-width: 0;">
+              <div style="width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; background: {{ r.color }};"></div>
+              <span style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ r.name }}</span>
+              <span style="flex-shrink: 0; font-size: 9px; font-weight: 700; letter-spacing: 0.03em; color: {{ r.stackColor }}; background: {{ r.stackBg }}; border-radius: 3px; padding: 1px 5px;">{{ r.stackBadge }}</span>
+            </div>
+            <div style="font-size: 11px; font-weight: 600; color: {{ r.statusColor }};">{{ r.status }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.batch }}</div>
+            <div style="font-size: 11.5px; color: #55554F;">{{ r.bound }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.perUser }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.pre }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 600; text-align: right;">{{ r.dec }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 600; text-align: right; color: #0E5C4C;">{{ r.out }}</div>
+          </div>
+        </sc-for>
+        <p style="font-size: 11px; color: #8A8A82; margin: 10px 0 0; line-height: 1.5;">Decode = generation ceiling at steady state. E2E output = generated tok/s after paying for prefill in the same GPUs (no disaggregation). Tok/s/user = speed each request stream sees at full batch.</p>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64;">Under user load</div>
+          <div style="font-size: 11px; color: #8A8A82;">demand from your user population vs. cluster capacity</div>
+        </div>
+        <div style="display: grid; grid-template-columns: minmax(150px, 1.5fr) 80px 92px 100px 92px 130px 96px 110px; gap: 0 10px; padding: 0 10px 7px; border-bottom: 2px solid #E3E3DE; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #8A8A82;">
+          <div>Model</div><div style="text-align: right;">Duty</div><div style="text-align: right;">Peak users</div><div style="text-align: right;">Demand req</div><div style="text-align: right;">Slots</div><div>Load</div><div style="text-align: right;">Tok/s/user</div><div style="text-align: right;">Max users</div>
+        </div>
+        <sc-for list="{{ loadRows }}" as="r" hint-placeholder-count="3">
+          <div data-i="{{ r.idx }}" onClick="{{ onRow }}" style="display: grid; grid-template-columns: minmax(150px, 1.5fr) 80px 92px 100px 92px 130px 96px 110px; gap: 0 10px; padding: 9px 10px; border-bottom: 1px solid #EEEEE9; cursor: pointer; align-items: center; background: {{ r.rowBg }};" style-hover="background: #F6F6F2;">
+            <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+              <div style="width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; background: {{ r.color }};"></div>
+              <span style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ r.name }}</span>
+            </div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.duty }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.uPeak }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.demand }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.supply }}</div>
+            <div style="display: flex; align-items: center; gap: 7px;">
+              <div style="flex: 1; height: 6px; border-radius: 3px; background: #EDEDE7; overflow: hidden; min-width: 28px;"><div style="height: 100%; border-radius: 3px; width: {{ r.barPct }}%; background: {{ r.barColor }};"></div></div>
+              <span style="font-size: 11px; font-weight: 600; color: {{ r.verdictColor }}; white-space: nowrap;">{{ r.verdict }}</span>
+            </div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.perUser }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 600; text-align: right; color: #0E5C4C;">{{ r.maxUsers }}</div>
+          </div>
+        </sc-for>
+        <p style="font-size: 11px; color: #8A8A82; margin: 10px 0 0; line-height: 1.5;">Demand req = concurrent in-flight requests (peak users × duty cycle). Slots = replicas × util × batch. Load &gt; 100% means oversubscribed — requests queue and per-user speed degrades. Max users = concurrent users servable at full quality of service.</p>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64;">Throughput comparison</div>
+          <div style="display: flex; gap: 16px; font-size: 11px; color: #6B6B64; align-items: center;">
+            <span style="display: flex; align-items: center; gap: 5px;"><span style="width: 10px; height: 10px; border-radius: 2px; background: #3D3D38; display: inline-block;"></span>Decode ceiling</span>
+            <span style="display: flex; align-items: center; gap: 5px;"><span style="width: 10px; height: 10px; border-radius: 2px; background: #3D3D38; opacity: 0.4; display: inline-block;"></span>E2E output</span>
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          <sc-for list="{{ chart }}" as="b" hint-placeholder-count="3">
+            <div style="display: grid; grid-template-columns: 170px 1fr; gap: 12px; align-items: center;">
+              <div style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; color: #3D3D38;">{{ b.name }}</div>
+              <div style="display: flex; flex-direction: column; gap: 3px;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <div style="height: 15px; border-radius: 2px; min-width: 2px; width: {{ b.decPct }}%; background: {{ b.color }};"></div>
+                  <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #3D3D38; white-space: nowrap;">{{ b.decLbl }}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                  <div style="height: 15px; border-radius: 2px; min-width: 2px; width: {{ b.outPct }}%; background: {{ b.color }}; opacity: 0.4;"></div>
+                  <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: #8A8A82; white-space: nowrap;">{{ b.outLbl }}</span>
+                </div>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64;">Inference cost — electricity</div>
+          <div style="font-size: 11px; color: #8A8A82;">per output token · at your average usage</div>
+        </div>
+        <div style="display: grid; grid-template-columns: minmax(150px, 1.6fr) 96px 100px 110px 116px 116px; gap: 0 10px; padding: 0 10px 7px; border-bottom: 2px solid #E3E3DE; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #8A8A82;">
+          <div>Model</div><div style="text-align: right;">Avg power</div><div style="text-align: right;">$ / day</div><div style="text-align: right;">$ / month</div><div style="text-align: right;">$/Mtok full</div><div style="text-align: right;">$/Mtok usage</div>
+        </div>
+        <sc-for list="{{ costRows }}" as="r" hint-placeholder-count="3">
+          <div data-i="{{ r.idx }}" onClick="{{ onRow }}" style="display: grid; grid-template-columns: minmax(150px, 1.6fr) 96px 100px 110px 116px 116px; gap: 0 10px; padding: 9px 10px; border-bottom: 1px solid #EEEEE9; cursor: pointer; align-items: center; background: {{ r.rowBg }};" style-hover="background: #F6F6F2;">
+            <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+              <div style="width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; background: {{ r.color }};"></div>
+              <span style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">{{ r.name }}</span>
+            </div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.avgPower }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right;">{{ r.perDay }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 600; text-align: right;">{{ r.perMonth }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; text-align: right; color: #0E5C4C;">{{ r.margMtok }}</div>
+            <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 600; text-align: right; color: #0E5C4C;">{{ r.effMtok }}</div>
+          </div>
+        </sc-for>
+        <p style="font-size: 11px; color: #8A8A82; margin: 10px 0 0; line-height: 1.5;">$/Mtok full = marginal cost when the cluster is saturated (best case). $/Mtok usage = real cost including idle power spread over your actual average tokens — higher when underutilized. $/month is the projected electricity bill at your average user load. Click a row to audit.</p>
+      </div>
+
+      <div style="background: #FFFFFF; border: 1px solid #E3E3DE; border-radius: 10px; padding: 18px 20px;">
+        <div style="display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; flex-wrap: wrap;">
+          <div style="font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; color: #6B6B64;">Audit</div>
+          <div style="font-size: 13px; font-weight: 600; color: #0E5C4C;">{{ auditName }}</div>
+          <div style="font-size: 11px; color: #8A8A82;">— every equation with its substituted inputs</div>
+        </div>
+        <div style="border: 1px solid #EEEEE9; border-radius: 8px; overflow: hidden;">
+          <sc-for list="{{ audit }}" as="a" hint-placeholder-count="10">
+            <div style="display: grid; grid-template-columns: 250px 1fr 150px; gap: 14px; padding: {{ a.pad }}; border-bottom: 1px solid #F0F0EB; align-items: baseline; background: {{ a.bg }};">
+              <div style="font-size: 12px; font-weight: {{ a.fw }}; color: {{ a.lc }}; letter-spacing: {{ a.ls }};">{{ a.label }}</div>
+              <div style="font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: #6B6B64; white-space: pre-wrap; word-break: break-word;">{{ a.eq }}</div>
+              <div style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; font-weight: 600; text-align: right; color: {{ a.rc }};">{{ a.res }}</div>
+            </div>
+          </sc-for>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  state = {
+    cluster: { gpus: '72', racks: '2', tp: '8', fp16: '2500', fp8: '5000', fp4: '15000', int8: '5000', hbm: '288', bw: '8', nvl: '900', maxB: '256' },
+    eff: { mfuPre: 0.40, mfuDec: 0.30, mbu: 0.60, ovh: 0.12, nvlEff: 0.70, util: 0.80 },
+    nim: { decGain: 1.5, preGain: 1.4, specGain: 1.6, nemoBonus: 1.25 },
+    power: { rate: '0.10', rackKW: '120', pue: '1.2', idle: '30', hours: '730' },
+    models: [
+      { name: 'gpt-oss-20b', total: '20.9', active: '3.6', layers: '24', dmodel: '2880', kvHeads: '8', headDim: '64', prec: 'fp4', kvPrec: 'fp16', kvOvr: '0', prompt: '1024', output: '1024' },
+      { name: 'gpt-oss-120b', total: '116.8', active: '5.1', layers: '36', dmodel: '2880', kvHeads: '8', headDim: '64', prec: 'fp4', kvPrec: 'fp16', kvOvr: '0', prompt: '1024', output: '1024' },
+      { name: 'Gemma 4 26B-A4B *', total: '26', active: '4', layers: '30', dmodel: '2304', kvHeads: '4', headDim: '256', prec: 'fp8', kvPrec: 'fp16', kvOvr: '0', prompt: '1024', output: '1024' },
+      { name: 'Mistral Small 3.2 24B', total: '24', active: '24', layers: '40', dmodel: '5120', kvHeads: '8', headDim: '128', prec: 'fp8', kvPrec: 'fp16', kvOvr: '0', prompt: '1024', output: '1024' },
+      { name: 'Nemotron 3 Super 120B-A12B *', total: '120', active: '12', layers: '8', dmodel: '4096', kvHeads: '8', headDim: '128', prec: 'fp4', kvPrec: 'fp16', kvOvr: '0', prompt: '1024', output: '1024' },
+      { name: 'Llama 3.3 70B', total: '70.6', active: '70.6', layers: '80', dmodel: '8192', kvHeads: '8', headDim: '128', prec: 'fp8', kvPrec: 'fp8', kvOvr: '0', prompt: '1024', output: '1024' },
+      { name: 'DeepSeek-R1 671B (MoE, MLA)', total: '671', active: '37', layers: '61', dmodel: '7168', kvHeads: '8', headDim: '128', prec: 'fp8', kvPrec: 'fp16', kvOvr: '70272', prompt: '1024', output: '1024' }
+    ],
+    workload: {
+      uMax: '5000', uAvg: '800', burst: '3', turns: '6',
+      tiers: [
+        { name: 'Heavy', share: '10', think: '8' },
+        { name: 'Medium', share: '30', think: '25' },
+        { name: 'Light', share: '60', think: '75' }
+      ]
+    },
+    auditIdx: 0,
+    _library: []
+  };
+
+  componentDidMount() {
+    fetch('/api/presets').then(r => r.json()).then(lib => {
+      this.setState({ _library: lib });
+    }).catch(() => {});
+  }
+
+  num(v) { const x = parseFloat(v); return isFinite(x) ? x : 0; }
+
+  sig(x, d = 3) {
+    if (!isFinite(x)) return '—';
+    if (x === 0) return '0';
+    const n = Number(x.toPrecision(d));
+    return Math.abs(n) >= 1000 ? n.toLocaleString('en-US') : String(n);
+  }
+
+  fmt(x, d = 3) {
+    if (!isFinite(x)) return '—';
+    if (x === 0) return '0';
+    const a = Math.abs(x);
+    if (a >= 1e18) return this.sig(x / 1e18, d) + ' E';
+    if (a >= 1e15) return this.sig(x / 1e15, d) + ' P';
+    if (a >= 1e12) return this.sig(x / 1e12, d) + ' T';
+    if (a >= 1e9) return this.sig(x / 1e9, d) + ' B';
+    if (a >= 1e6) return this.sig(x / 1e6, d) + ' M';
+    if (a >= 1e3) return this.sig(x / 1e3, d) + ' K';
+    return this.sig(x, d);
+  }
+
+  fb(x) {
+    if (!isFinite(x)) return '—';
+    const a = Math.abs(x);
+    if (a >= 1e12) return this.sig(x / 1e12) + ' TB';
+    if (a >= 1e9) return this.sig(x / 1e9) + ' GB';
+    if (a >= 1e6) return this.sig(x / 1e6) + ' MB';
+    if (a >= 1e3) return this.sig(x / 1e3) + ' KB';
+    return this.sig(x) + ' B';
+  }
+
+  ft(s) {
+    if (!isFinite(s) || s <= 0) return '—';
+    if (s >= 1) return this.sig(s) + ' s';
+    if (s >= 1e-3) return this.sig(s * 1e3) + ' ms';
+    return this.sig(s * 1e6) + ' µs';
+  }
+
+  color(i) { return 'oklch(0.5 0.115 ' + (215 + i * 47) + ')'; }
+
+  money(x) {
+    if (!isFinite(x)) return '—';
+    if (x === 0) return '$0';
+    const a = Math.abs(x);
+    if (a >= 1e6) return '$' + this.sig(x / 1e6, 3) + 'M';
+    if (a >= 1000) return '$' + Math.round(x).toLocaleString('en-US');
+    if (a >= 1) return '$' + x.toFixed(2);
+    if (a >= 0.01) return '$' + x.toFixed(3);
+    return '$' + Number(x.toPrecision(2));
+  }
+
+  compute(m) {
+    const n = this.num.bind(this), C = this.state.cluster, E = this.state.eff;
+    const gpr = Math.max(1, Math.round(n(C.gpus)));
+    const racks = Math.max(1, Math.round(n(C.racks)));
+    const G = Math.max(1, Math.round(n(C.tp)));
+    const N = gpr * racks;
+    const tpFits = G <= gpr;
+    const peakT = { fp16: n(C.fp16), fp8: n(C.fp8), fp4: n(C.fp4), int8: n(C.int8) }[m.prec] || 0;
+    const F = peakT * 1e12;
+    const bw = n(C.bw) * 1e12, cap = n(C.hbm) * 1e9, nvl = n(C.nvl) * 1e9;
+    const bytesW = { fp16: 2, fp8: 1, fp4: 0.5, int8: 1 }[m.prec];
+    const bytesKV = { fp16: 2, fp8: 1 }[m.kvPrec];
+    const P = n(m.total) * 1e9, Pa = n(m.active) * 1e9;
+    const L = n(m.layers), d = n(m.dmodel), hk = n(m.kvHeads), dh = n(m.headDim);
+    const p = n(m.prompt), o = Math.max(1, n(m.output));
+    const W = P * bytesW;
+    const budget = G * cap * (1 - E.ovh);
+    const fits = W > 0 && W <= budget;
+    const minTP = cap > 0 ? Math.ceil(W / (cap * (1 - E.ovh))) : 0;
+    const ovr = n(m.kvOvr);
+    const kvTok = ovr > 0 ? ovr : 2 * L * hk * dh * bytesKV;
+    const seq = p + o, ctx = p + o / 2;
+    const kvBudget = Math.max(0, budget - W);
+    const capB = kvTok * seq > 0 ? Math.floor(kvBudget / (kvTok * seq)) : 0;
+    const capUser = Math.round(n(C.maxB));
+    const B = Math.max(0, Math.min(capB, capUser > 0 ? capUser : Infinity));
+    const Fd = G * F * E.mfuDec, Fp = G * F * E.mfuPre, M = G * bw * E.mbu;
+    const fTokD = 2 * Pa + 4 * L * d * ctx;
+    const tComp = Fd > 0 ? B * fTokD / Fd : Infinity;
+    const stepBytes = W + B * ctx * kvTok;
+    const tMem = M > 0 ? stepBytes / M : Infinity;
+    const arF = 2 * (G - 1) / G;
+    const commStep = G > 1 ? 2 * L * (B * d * 2) * arF : 0;
+    const tComm = G > 1 && nvl > 0 ? commStep / (nvl * E.nvlEff) : 0;
+    const tStep = Math.max(tComp, tMem) + tComm;
+    const decRep0 = B > 0 && isFinite(tStep) ? B / tStep : 0;
+    const perUser0 = B > 0 && isFinite(tStep) ? 1 / tStep : 0;
+    const fTokP = 2 * Pa + 4 * L * d * (p / 2);
+    const commTokP = G > 1 && nvl > 0 ? (2 * L * d * 2 * arF) / (nvl * E.nvlEff) : 0;
+    const tTokP = (Fp > 0 ? fTokP / Fp : Infinity) + commTokP;
+    const preRep0 = isFinite(tTokP) && tTokP > 0 ? 1 / tTokP : 0;
+    const NM = this.state.nim;
+    const stack = m.stack || 'nim';
+    const isNemo = /nemotron/i.test(m.name || '');
+    let decMul = 1, preMul = 1, specMul = 1, nemoMul = 1;
+    if (stack === 'nim' || stack === 'nimspec') {
+      nemoMul = isNemo ? n(NM.nemoBonus) : 1;
+      decMul = n(NM.decGain) * nemoMul;
+      preMul = n(NM.preGain) * nemoMul;
+      if (stack === 'nimspec') { specMul = n(NM.specGain); decMul *= specMul; }
+    }
+    const decRep = decRep0 * decMul;
+    const preRep = preRep0 * preMul;
+    const perUser = perUser0 * decMul;
+    const tReq = (preRep > 0 ? p / preRep : Infinity) + (decRep > 0 ? o / decRep : Infinity);
+    const outRep = isFinite(tReq) ? o / tReq : 0;
+    const totRep = isFinite(tReq) ? (p + o) / tReq : 0;
+    const replicasPerRack = Math.floor(gpr / G);
+    const R = replicasPerRack * racks;
+    const scale = R * E.util;
+    let bound = 'HBM bandwidth';
+    if (tComm > Math.max(tComp, tMem)) bound = 'interconnect';
+    else if (tComp > tMem) bound = 'compute';
+    if (B > 0 && B === capUser && capB > capUser && tComp >= tMem) bound = 'batch cap';
+    const ok = fits && B >= 1 && R >= 1 && tpFits;
+    return { G, N, F, peakT, bw, cap, nvl, bytesW, bytesKV, P, Pa, L, d, hk, dh, p, o, W, budget, fits, minTP, ovr, kvTok, seq, ctx, kvBudget, capB, capUser, B, Fd, Fp, M, fTokD, tComp, stepBytes, tMem, arF, commStep, tComm, tStep, decRep, decRep0, perUser, fTokP, commTokP, preRep, preRep0, tTokP, tReq, gpr, racks, replicasPerRack, tpFits, outRep, totRep, R, scale, bound, ok, stack, isNemo, decMul, preMul, specMul, nemoMul,
+      decC: decRep * scale, preC: preRep * scale, outC: outRep * scale, totC: totRep * scale };
+  }
+
+  stepFor(r, b) {
+    const E = this.state.eff;
+    const bb = Math.max(1, b);
+    const tComp = r.Fd > 0 ? bb * r.fTokD / r.Fd : Infinity;
+    const stepBytes = r.W + bb * r.ctx * r.kvTok;
+    const tMem = r.M > 0 ? stepBytes / r.M : Infinity;
+    const tComm = r.G > 1 && r.nvl > 0 ? (2 * r.L * (bb * r.d * 2) * r.arF) / (r.nvl * E.nvlEff) : 0;
+    const tStep = Math.max(tComp, tMem) + tComm;
+    return { tStep, perUser: tStep > 0 ? 1 / tStep : 0 };
+  }
+
+  computeLoad(r) {
+    if (!r || !r.ok) return { ok: false };
+    const n = this.num.bind(this), E = this.state.eff, w = this.state.workload;
+    const tPrefill = r.p * r.tTokP;
+    const tDecode = r.o * r.tStep;
+    const tSvc = tPrefill + tDecode;
+    let duty = 0, shareSum = 0;
+    w.tiers.forEach(t => {
+      const sh = n(t.share) / 100, th = Math.max(0, n(t.think));
+      shareSum += sh;
+      duty += sh * (tSvc + th > 0 ? tSvc / (tSvc + th) : 0);
+    });
+    if (shareSum > 0) duty = duty / shareSum;
+    const uMax = n(w.uMax), uAvg = n(w.uAvg), burst = Math.max(1, n(w.burst)), turns = Math.max(1, n(w.turns));
+    const uPeak = Math.min(uMax > 0 ? uMax : Infinity, uAvg * burst);
+    const demand = uPeak * duty;
+    const supply = r.R * E.util * r.B;
+    const load = supply > 0 ? demand / supply : Infinity;
+    const effB = r.R > 0 ? demand / (r.R * E.util) : Infinity;
+    const sat = load >= 1;
+    const perUserLoad = sat
+      ? r.perUser * Math.min(1, demand > 0 ? supply / demand : 1)
+      : this.stepFor(r, Math.max(1, Math.ceil(effB))).perUser;
+    const maxUsersQoS = duty > 0 ? supply / duty : 0;
+    const maxAvgUsers = burst > 0 ? maxUsersQoS / burst : 0;
+    const reqPerSec = tSvc > 0 ? supply / tSvc : 0;
+    const convPerHr = turns > 0 ? reqPerSec * 3600 / turns : 0;
+    const avgDemand = uAvg * duty;
+    const avgUtil = supply > 0 ? Math.min(1, avgDemand / supply) : 0;
+    const peakUtil = Math.min(1, load);
+    return { ok: true, tSvc, tPrefill, tDecode, duty, uPeak, uAvg, demand, supply, load, effB, sat, perUserLoad, maxUsersQoS, maxAvgUsers, reqPerSec, convPerHr, avgDemand, avgUtil, peakUtil };
+  }
+
+  computeCost(r) {
+    if (!r || !r.ok) return { ok: false };
+    const ld = this.computeLoad(r);
+    if (!ld.ok) return { ok: false };
+    const n = this.num.bind(this), C = this.state.cluster, P = this.state.power;
+    const rate = n(P.rate), rackKW = n(P.rackKW), pue = Math.max(1, n(P.pue));
+    const idle = Math.min(1, Math.max(0, n(P.idle) / 100));
+    const hours = Math.max(1, n(P.hours));
+    const racks = Math.max(1, Math.round(n(C.racks)));
+    const pMax = racks * rackKW * pue;
+    const avgPower = pMax * (idle + (1 - idle) * ld.avgUtil);
+    const peakPower = pMax * (idle + (1 - idle) * ld.peakUtil);
+    const deliveredAvg = r.outC * ld.avgUtil;
+    const margMtok = r.outC > 0 ? (pMax * rate) / (r.outC * 3600) * 1e6 : 0;
+    const tokMonth = deliveredAvg * 3600 * hours;
+    const energyHour = avgPower * rate;
+    const energyDay = avgPower * rate * 24;
+    const energyMonth = avgPower * rate * hours;
+    const effMtok = tokMonth > 0 ? energyMonth / (tokMonth / 1e6) : 0;
+    const fullHour = pMax * rate, fullMonth = pMax * rate * hours;
+    return { ok: true, pMax, avgPower, peakPower, deliveredAvg, margMtok, tokMonth, energyHour, energyDay, energyMonth, effMtok, fullHour, fullMonth, rate, hours, idle, pue, rackKW, racks, avgUtil: ld.avgUtil, peakUtil: ld.peakUtil };
+  }
+
+  onPower = (e) => { const f = e.target.dataset.f, v = e.target.value; this.setState(s => ({ power: { ...s.power, [f]: v } })); };
+  onNim = (e) => { const f = e.target.dataset.f, v = e.target.value; this.setState(s => ({ nim: { ...s.nim, [f]: v } })); };
+  onWork = (e) => { const f = e.target.dataset.f, v = e.target.value; this.setState(s => ({ workload: { ...s.workload, [f]: v } })); };
+  onTier = (e) => { const i = +e.target.dataset.ti, f = e.target.dataset.f, v = e.target.value; this.setState(s => ({ workload: { ...s.workload, tiers: s.workload.tiers.map((t, j) => j === i ? { ...t, [f]: v } : t) } })); };
+  onCluster = (e) => { const f = e.target.dataset.f, v = e.target.value; this.setState(s => ({ cluster: { ...s.cluster, [f]: v } })); };
+  onEff = (e) => { const f = e.target.dataset.f, v = parseFloat(e.target.value); this.setState(s => ({ eff: { ...s.eff, [f]: v } })); };
+  onModel = (e) => { const i = +e.target.dataset.i, f = e.target.dataset.f, v = e.target.value; this.setState(s => ({ models: s.models.map((m, j) => j === i ? { ...m, [f]: v } : m) })); };
+
+  addModel = () => {
+    this.setState(s => s.models.length >= 16 ? null : {
+      models: [...s.models, { name: 'Model ' + (s.models.length + 1), total: '70', active: '70', layers: '80', dmodel: '8192', kvHeads: '8', headDim: '128', prec: 'fp8', kvPrec: 'fp8', kvOvr: '0', prompt: '1024', output: '1024' }]
+    });
+  };
+
+  addFromLibrary = (e) => {
+    const key = e.target.value;
+    e.target.value = '';
+    if (!key) return;
+    const spec = this.state._library.find(x => x.name === key);
+    if (!spec) return;
+    this.setState(s => s.models.length >= 16 ? null : {
+      models: [...s.models, { ...spec, prompt: '1024', output: '1024' }]
+    });
+  };
+
+  removeModel = (e) => { const i = +e.currentTarget.dataset.i; this.setState(s => ({ models: s.models.filter((_, j) => j !== i), auditIdx: 0 })); };
+  onRow = (e) => { this.setState({ auditIdx: +e.currentTarget.dataset.i }); };
+  loadPreset = () => { this.setState(s => ({ cluster: { gpus: '72', racks: s.cluster.racks, tp: '8', fp16: '2500', fp8: '5000', fp4: '15000', int8: '5000', hbm: '288', bw: '8', nvl: '900', maxB: '256' } })); };
+
+  buildAudit(m, r) {
+    const f = this.fmt.bind(this), fb = this.fb.bind(this), ft = this.ft.bind(this), sg = this.sig.bind(this), n = this.num.bind(this);
+    const E = this.state.eff;
+    const lines = [];
+    const H = (label) => lines.push({ label, eq: '', res: '', bg: '#F4F4F0', fw: 700, lc: '#3D3D38', rc: '#1B1B18', pad: '8px 12px 6px', ls: '0.05em' });
+    const L = (label, eq, res, hot) => lines.push({ label, eq, res, bg: '#FFFFFF', fw: 500, lc: '#55554F', rc: hot ? '#0E5C4C' : '#1B1B18', pad: '7px 12px', ls: 'normal' });
+
+    H('A · EFFECTIVE RATES (per replica = ' + r.G + ' GPUs, ' + m.prec.toUpperCase() + ')');
+    L('A1 — Weight bytes', 'W = P_total × bytes/param = ' + f(r.P) + ' params × ' + r.bytesW + ' B', fb(r.W));
+    L('A2 — Prefill compute', 'F_pre = TP × peak × MFU = ' + r.G + ' × ' + f(r.F) + 'FLOP/s × ' + E.mfuPre.toFixed(2), f(r.Fp) + 'FLOP/s');
+    L('A3 — Decode compute', 'F_dec = TP × peak × MFU = ' + r.G + ' × ' + f(r.F) + 'FLOP/s × ' + E.mfuDec.toFixed(2), f(r.Fd) + 'FLOP/s');
+    L('A4 — Memory bandwidth', 'M = TP × HBM_BW × MBU = ' + r.G + ' × ' + fb(r.bw) + '/s × ' + E.mbu.toFixed(2), fb(r.M) + '/s');
+
+    H('B · MEMORY FIT & BATCH SIZE');
+    L('B1 — HBM budget', 'TP × capacity × (1 − overhead) = ' + r.G + ' × ' + fb(r.cap) + ' × ' + (1 - E.ovh).toFixed(2), fb(r.budget));
+    L('B2 — Weights fit?', 'W ≤ budget → ' + fb(r.W) + ' ≤ ' + fb(r.budget), r.fits ? '✓ fits' : '✗ needs TP ≥ ' + r.minTP);
+    L('B3 — KV bytes / token', r.ovr > 0 ? 'override (MLA): user-supplied' : '2 × L × H_kv × d_h × bytes = 2 × ' + sg(r.L) + ' × ' + sg(r.hk) + ' × ' + sg(r.dh) + ' × ' + r.bytesKV, fb(r.kvTok));
+    L('B4 — KV budget', 'budget − W = ' + fb(r.budget) + ' − ' + fb(r.W), fb(r.kvBudget));
+    L('B5 — KV / request (peak)', 'KV/tok × (prompt + output) = ' + fb(r.kvTok) + ' × ' + sg(r.seq, 4), fb(r.kvTok * r.seq));
+    L('B6 — Capacity batch', '⌊ B4 ÷ B5 ⌋ = ⌊ ' + fb(r.kvBudget) + ' ÷ ' + fb(r.kvTok * r.seq) + ' ⌋', f(r.capB, 4));
+    L('B7 — Serving batch B', 'min(capacity, latency cap ' + (r.capUser > 0 ? sg(r.capUser, 4) : '∞') + ')', f(r.B, 4));
+
+    H('C · DECODE STEP (one token for all B requests)');
+    L('C1 — Mean live context', 'ctx̄ = prompt + output/2 = ' + sg(r.p, 4) + ' + ' + sg(r.o, 4) + '/2', sg(r.ctx, 4) + ' tok');
+    L('C2 — FLOPs / token', '2·P_active + 4·L·d·ctx̄ = 2×' + f(r.Pa) + ' + 4×' + sg(r.L) + '×' + f(r.d, 4) + '×' + sg(r.ctx, 4), f(r.fTokD) + ' FLOP');
+    L('C3 — Compute time', 'B × C2 ÷ F_dec = ' + f(r.B, 4) + ' × ' + f(r.fTokD) + ' ÷ ' + f(r.Fd), ft(r.tComp));
+    L('C4 — Bytes read / step', 'W + B·ctx̄·KV/tok = ' + fb(r.W) + ' + ' + f(r.B, 4) + '×' + sg(r.ctx, 4) + '×' + fb(r.kvTok) + '  (MoE: all experts read)', fb(r.stepBytes));
+    L('C5 — HBM time', 'C4 ÷ M = ' + fb(r.stepBytes) + ' ÷ ' + fb(r.M) + '/s', ft(r.tMem));
+    L('C6 — All-reduce time', r.G > 1 ? '2L · (B·d·2 B) · 2(G−1)/G ÷ (NVLink × η) = 2×' + sg(r.L) + ' × ' + fb(r.B * r.d * 2) + ' × ' + sg(r.arF) + ' ÷ (' + fb(r.nvl) + '/s × ' + E.nvlEff.toFixed(2) + ')' : 'TP = 1 → no all-reduce', ft(r.tComm));
+    L('C7 — Step time', 'max(C3, C5) + C6 = max(' + ft(r.tComp) + ', ' + ft(r.tMem) + ') + ' + ft(r.tComm) + '  → bound: ' + r.bound, ft(r.tStep));
+    L('C8 — Decode tok/s / replica (base)', 'B ÷ step = ' + f(r.B, 4) + ' ÷ ' + ft(r.tStep), f(r.decRep0, 4), true);
+    L('C9 — Tok/s per user stream (base)', '1 ÷ step = 1 ÷ ' + ft(r.tStep), sg(r.perUser / (r.decMul || 1)) + ' tok/s');
+
+    H('D · PREFILL (compute-bound)');
+    L('D1 — FLOPs / prompt token', '2·P_active + 4·L·d·(p/2) = 2×' + f(r.Pa) + ' + 4×' + sg(r.L) + '×' + f(r.d, 4) + '×' + sg(r.p / 2, 4), f(r.fTokP) + ' FLOP');
+    L('D2 — Comm / prompt token', r.G > 1 ? '2L·d·2 B·2(G−1)/G ÷ (NVLink × η)' : 'TP = 1 → none', ft(r.commTokP));
+    L('D3 — Prefill tok/s / replica (base)', '1 ÷ (D1 ÷ F_pre + D2) = 1 ÷ (' + f(r.fTokP) + ' ÷ ' + f(r.Fp) + ' + ' + ft(r.commTokP) + ')', f(r.preRep0, 4), true);
+
+    const stackLbl = { generic: 'Generic (vLLM baseline)', nim: 'NIM / TensorRT-LLM', nimspec: 'NIM + speculative decoding' }[r.stack] || r.stack;
+    H('D′ · NIM / TensorRT-LLM OPTIMIZATION  —  ' + stackLbl);
+    if (r.stack === 'generic') {
+      L('Serving stack', 'Generic vLLM baseline — no NIM multiplier applied', '1.00×');
+    } else {
+      L('Kernel/scheduling — decode', 'TensorRT-LLM optimized GEMMs, fused kernels, in-flight batching', '×' + n(this.state.nim.decGain).toFixed(2));
+      L('Kernel/scheduling — prefill', 'optimized attention + chunked prefill', '×' + n(this.state.nim.preGain).toFixed(2));
+      if (r.isNemo) L('Nemotron co-design bonus', 'NVIDIA model tuned for this exact hardware (applies, this is a Nemotron)', '×' + n(this.state.nim.nemoBonus).toFixed(2));
+      else L('Nemotron co-design bonus', 'not a Nemotron model → not applied', '×1.00');
+      if (r.stack === 'nimspec') L('Speculative decoding', 'draft-model acceptance (helps most below saturation — see note)', '×' + n(this.state.nim.specGain).toFixed(2));
+      L('→ Decode multiplier', 'decode × ' + (r.isNemo ? 'nemo × ' : '') + (r.stack === 'nimspec' ? 'spec' : '') + ' (combined)', '×' + r.decMul.toFixed(2), true);
+      L('→ Prefill multiplier', 'prefill × ' + (r.isNemo ? 'nemo' : '1'), '×' + r.preMul.toFixed(2), true);
+      L('Boosted decode tok/s / replica', f(r.decRep0, 4) + ' × ' + r.decMul.toFixed(2), f(r.decRep, 4), true);
+      L('Boosted prefill tok/s / replica', f(r.preRep0, 4) + ' × ' + r.preMul.toFixed(2), f(r.preRep, 4), true);
+    }
+
+    H('E · END-TO-END & CLUSTER SCALE-OUT');
+    L('E1 — Time / request (amortized)', 'p ÷ prefill + o ÷ decode = ' + sg(r.p, 4) + ' ÷ ' + f(r.preRep, 4) + ' + ' + sg(r.o, 4) + ' ÷ ' + f(r.decRep, 4), ft(r.tReq));
+    L('E2 — E2E output tok/s / replica', 'o ÷ E1 = ' + sg(r.o, 4) + ' ÷ ' + ft(r.tReq) + '   (all tokens incl. prompt: ' + f(r.totRep, 4) + '/s)', f(r.outRep, 4));
+    L('E3 — Replicas × utilization', '⌊ GPUs/rack ÷ TP ⌋ × racks × util = ⌊ ' + r.gpr + ' ÷ ' + r.G + ' ⌋ × ' + r.racks + ' × ' + E.util.toFixed(2) + ' = ' + r.replicasPerRack + ' × ' + r.racks + ' × ' + E.util.toFixed(2), sg(r.scale) + '×');
+    L('E4 — Cluster decode ceiling', 'C8 × E3 = ' + f(r.decRep, 4) + ' × ' + sg(r.scale), f(r.decC, 4) + ' tok/s', true);
+    L('E5 — Cluster prefill', 'D3 × E3 = ' + f(r.preRep, 4) + ' × ' + sg(r.scale), f(r.preC, 4) + ' tok/s');
+    L('E6 — Cluster E2E output', 'E2 × E3 = ' + f(r.outRep, 4) + ' × ' + sg(r.scale), f(r.outC, 4) + ' tok/s', true);
+
+    const w = this.state.workload, ld = this.computeLoad(r);
+    if (ld.ok) {
+      H('F · USER LOAD & CONCURRENCY (conservative: service time at full batch)');
+      L('F1 — Service time / turn', 'p·t_prefill + o·t_decode = ' + sg(r.p, 4) + '×' + ft(r.tTokP) + ' + ' + sg(r.o, 4) + '×' + ft(r.tStep), ft(ld.tSvc));
+      L('F2 — Duty cycle (weighted)', 'Σ shareᵢ · T_svc/(T_svc + thinkᵢ) over ' + w.tiers.map(t => t.name + ' ' + n(t.share) + '%@' + n(t.think) + 's').join(', '), (ld.duty * 100).toFixed(1) + '%');
+      L('F3 — Peak concurrent users', 'min(U_max, U_avg × burst) = min(' + sg(n(w.uMax), 5) + ', ' + sg(n(w.uAvg), 5) + '×' + sg(n(w.burst)) + ')', sg(ld.uPeak, 5) + ' users');
+      L('F4 — Concurrent demand', 'U_peak × duty = ' + sg(ld.uPeak, 5) + ' × ' + (ld.duty * 100).toFixed(1) + '%', sg(ld.demand, 4) + ' req in-flight');
+      L('F5 — Slot capacity', 'replicas × util × B = ' + r.R + ' × ' + E.util.toFixed(2) + ' × ' + f(r.B, 4), sg(ld.supply, 4) + ' req');
+      L('F6 — Load factor', 'demand ÷ capacity = ' + sg(ld.demand, 4) + ' ÷ ' + sg(ld.supply, 4), (ld.load * 100).toFixed(0) + '%', !ld.sat);
+      L('F7 — Per-user tok/s under load', ld.sat ? 'saturated → perUser × cap/demand = ' + sg(r.perUser) + ' × ' + (ld.demand > 0 ? (ld.supply / ld.demand).toFixed(2) : '1') : 'unsaturated → speed at batch ' + Math.ceil(ld.effB), sg(ld.perUserLoad) + ' tok/s', true);
+      L('F8 — Max users @ full QoS', 'capacity ÷ duty = ' + sg(ld.supply, 4) + ' ÷ ' + (ld.duty * 100).toFixed(1) + '%', sg(ld.maxUsersQoS, 5) + ' concurrent', true);
+      L('F9 — → implied max avg users', 'max concurrent ÷ burst = ' + sg(ld.maxUsersQoS, 5) + ' ÷ ' + sg(n(w.burst)), sg(ld.maxAvgUsers, 5));
+      L('F10 — Conversation capacity', 'cluster req/s ÷ turns × 3600 = ' + sg(ld.reqPerSec) + '/s ÷ ' + sg(Math.max(1, n(w.turns))) + ' × 3600', sg(ld.convPerHr, 4) + ' convo/hr');
+    }
+
+    const cd = this.computeCost(r);
+    if (cd.ok) {
+      const P = this.state.power;
+      H('G · ELECTRICITY & COST (output tokens, your usage)');
+      L('G1 — Facility power at full load', 'racks × kW/rack × PUE = ' + cd.racks + ' × ' + sg(n(P.rackKW)) + ' × ' + cd.pue.toFixed(2), sg(cd.pMax) + ' kW');
+      L('G2 — Avg utilization (avg users)', 'avg demand ÷ capacity = ' + sg(ld.avgDemand, 4) + ' ÷ ' + sg(ld.supply, 4), (cd.avgUtil * 100).toFixed(0) + '%');
+      L('G3 — Avg power draw', 'P_max × (idle ' + (cd.idle * 100).toFixed(0) + '% + (1−idle) × util) = ' + sg(cd.pMax) + ' × ' + (cd.idle + (1 - cd.idle) * cd.avgUtil).toFixed(3), sg(cd.avgPower) + ' kW');
+      L('G4 — Energy cost / hour', 'avg power × rate = ' + sg(cd.avgPower) + ' kW × ' + this.money(cd.rate) + '/kWh', this.money(cd.energyHour) + '/hr');
+      L('G5 — Energy cost / month', 'hourly × ' + sg(cd.hours) + ' h = ' + this.money(cd.energyHour) + ' × ' + sg(cd.hours), this.money(cd.energyMonth) + '/mo', true);
+      L('G6 — Output tokens / month', 'delivered tok/s × 3600 × ' + sg(cd.hours) + ' = ' + f(cd.deliveredAvg, 4) + ' × 3600 × ' + sg(cd.hours), f(cd.tokMonth) + ' tok');
+      L('G7 — $/M tok at full load', '(P_max × rate) ÷ (output tok/s × 3600) = (' + sg(cd.pMax) + ' × ' + this.money(cd.rate) + ') ÷ (' + f(r.outC, 4) + ' × 3600)', this.money(cd.margMtok) + ' /Mtok', true);
+      L('G8 — $/M tok at your usage', 'monthly $ ÷ monthly Mtok = ' + this.money(cd.energyMonth) + ' ÷ ' + f(cd.tokMonth / 1e6, 4) + 'M', this.money(cd.effMtok) + ' /Mtok', true);
+    }
+    return lines;
+  }
+
+  renderVals() {
+    const s = this.state, f = this.fmt.bind(this), sg = this.sig.bind(this);
+    const results = s.models.map(m => this.compute(m));
+    const auditIdx = Math.min(s.auditIdx, s.models.length - 1);
+
+    const G0 = Math.max(1, Math.round(this.num(s.cluster.tp)));
+    const gpr0 = Math.max(1, Math.round(this.num(s.cluster.gpus)));
+    const racks0 = Math.max(1, Math.round(this.num(s.cluster.racks)));
+    const R0 = Math.floor(gpr0 / G0) * racks0;
+    const summary = (gpr0 * racks0) + ' GPUs · ' + racks0 + ' × NVL72 · ' + R0 + ' replicas × TP-' + G0 + ' · util ' + Math.round(s.eff.util * 100) + '%';
+
+    const models = s.models.map((m, i) => {
+      const r = results[i];
+      return { ...m, idx: i, color: this.color(i), stack: m.stack || 'nim',
+        kvNote: this.num(m.kvOvr) > 0 ? 'KV: override' : 'KV: ' + this.fb(r.kvTok) + '/tok' };
+    });
+
+    const rows = s.models.map((m, i) => {
+      const r = results[i];
+      let status = 'OK', statusColor = '#0E5C4C';
+      if (!r.tpFits) { status = 'TP > ' + r.gpr + '/rack'; statusColor = '#B0402E'; }
+      else if (!r.fits) { status = 'Needs TP ≥ ' + r.minTP; statusColor = '#B0402E'; }
+      else if (r.R < 1) { status = 'TP > GPUs'; statusColor = '#B0402E'; }
+      else if (r.B < 1) { status = 'KV won\'t fit'; statusColor = '#B0402E'; }
+      return {
+        idx: i, color: this.color(i), name: m.name || 'Model ' + (i + 1),
+        status, statusColor,
+        stackBadge: { generic: 'vLLM', nim: 'NIM', nimspec: 'NIM+S' }[r.stack] || '',
+        stackColor: r.stack === 'generic' ? '#9A9A92' : '#0E5C4C',
+        stackBg: r.stack === 'generic' ? '#F0F0EB' : '#E7F2EE',
+        batch: r.ok ? f(r.B, 4) : '—',
+        bound: r.ok ? r.bound : '—',
+        perUser: r.ok ? sg(r.perUser) : '—',
+        pre: r.ok ? f(r.preC, 4) : '—',
+        dec: r.ok ? f(r.decC, 4) : '—',
+        out: r.ok ? f(r.outC, 4) : '—',
+        rowBg: i === auditIdx ? '#EFF5F2' : 'transparent'
+      };
+    });
+
+    const maxDec = Math.max(1, ...results.map(r => r.ok ? r.decC : 0));
+    const chart = s.models.map((m, i) => {
+      const r = results[i];
+      return { idx: i, color: this.color(i), name: m.name || 'Model ' + (i + 1),
+        decPct: r.ok ? Math.max(0.5, r.decC / maxDec * 100) : 0.5,
+        outPct: r.ok ? Math.max(0.5, r.outC / maxDec * 100) : 0.5,
+        decLbl: r.ok ? f(r.decC, 4) : 'n/a',
+        outLbl: r.ok ? f(r.outC, 4) : 'n/a' };
+    });
+
+    const uMaxN = this.num(s.workload.uMax), uAvgN = this.num(s.workload.uAvg), burstN = this.num(s.workload.burst);
+    const peakRaw = uAvgN * burstN;
+    const peakGlobal = uMaxN > 0 ? Math.min(uMaxN, peakRaw) : peakRaw;
+    const peakClamped = uMaxN > 0 && peakRaw > uMaxN;
+    const peakColor = peakClamped ? '#B5852A' : '#0E5C4C';
+
+    const loads = results.map(r => this.computeLoad(r));
+    const tierColors = ['#B0402E', '#B5852A', '#0E5C4C'];
+    const tiers = s.workload.tiers.map((t, i) => ({ ...t, idx: i, color: tierColors[i] || '#6B6B64' }));
+
+    const loadRows = s.models.map((m, i) => {
+      const r = results[i], ld = loads[i];
+      if (!r.ok || !ld.ok) {
+        return { idx: i, color: this.color(i), name: m.name || 'Model ' + (i + 1), ok: false,
+          duty: '—', uPeak: '—', demand: '—', supply: '—', verdict: 'n/a', verdictColor: '#9A9A92', perUser: '—', maxUsers: '—', rowBg: i === auditIdx ? '#EFF5F2' : 'transparent', barPct: 0, barColor: '#9A9A92' };
+      }
+      let verdict = 'Headroom', verdictColor = '#0E5C4C';
+      if (ld.load > 1) { verdict = 'Oversub ' + ld.load.toFixed(1) + '×'; verdictColor = '#B0402E'; }
+      else if (ld.load > 0.85) { verdict = 'Near limit'; verdictColor = '#B5852A'; }
+      return { idx: i, color: this.color(i), name: m.name || 'Model ' + (i + 1), ok: true,
+        duty: (ld.duty * 100).toFixed(1) + '%', uPeak: sg(ld.uPeak, 4), demand: sg(ld.demand, 4), supply: sg(ld.supply, 4),
+        verdict, verdictColor, perUser: sg(ld.perUserLoad), maxUsers: sg(ld.maxUsersQoS, 4),
+        rowBg: i === auditIdx ? '#EFF5F2' : 'transparent',
+        barPct: Math.max(1, Math.min(100, ld.load * 100)), barColor: verdictColor };
+    });
+
+    const am = s.models[auditIdx];
+    const audit = am ? this.buildAudit(am, results[auditIdx]) : [];
+
+    const costs = results.map(r => this.computeCost(r));
+    const costRows = s.models.map((m, i) => {
+      const r = results[i], cd = costs[i];
+      if (!r.ok || !cd.ok) {
+        return { idx: i, color: this.color(i), name: m.name || 'Model ' + (i + 1),
+          avgPower: '—', perDay: '—', perMonth: '—', margMtok: '—', effMtok: '—', rowBg: i === auditIdx ? '#EFF5F2' : 'transparent' };
+      }
+      return { idx: i, color: this.color(i), name: m.name || 'Model ' + (i + 1),
+        avgPower: sg(cd.avgPower) + ' kW', perDay: this.money(cd.energyDay),
+        perMonth: this.money(cd.energyMonth), margMtok: this.money(cd.margMtok), effMtok: this.money(cd.effMtok),
+        rowBg: i === auditIdx ? '#EFF5F2' : 'transparent' };
+    });
+
+    const racksN = Math.max(1, Math.round(this.num(s.cluster.racks)));
+    const pueN = Math.max(1, this.num(s.power.pue)), rateN = this.num(s.power.rate), hoursN = Math.max(1, this.num(s.power.hours));
+    const pMaxN = racksN * this.num(s.power.rackKW) * pueN;
+    const powerReadout = sg(pMaxN) + ' kW · ' + this.money(pMaxN * rateN) + '/hr · ' + this.money(pMaxN * rateN * hoursN) + '/mo at full load';
+
+    return {
+      c: s.cluster,
+      e: { ...s.eff,
+        mfuPreLbl: Math.round(s.eff.mfuPre * 100) + '%', mfuDecLbl: Math.round(s.eff.mfuDec * 100) + '%',
+        mbuLbl: Math.round(s.eff.mbu * 100) + '%', ovhLbl: Math.round(s.eff.ovh * 100) + '%',
+        nvlEffLbl: Math.round(s.eff.nvlEff * 100) + '%', utilLbl: Math.round(s.eff.util * 100) + '%' },
+      summary, modelCount: s.models.length,
+      libNames: (s._library || []).map(x => x.name),
+      models, rows, chart, loadRows, tiers, costRows,
+      p: s.power, powerReadout,
+      nim: s.nim,
+      w: s.workload,
+      peakUsers: sg(peakGlobal, 5),
+      peakNote: peakClamped
+        ? '⚠ capped by Max theoretical (' + sg(uMaxN, 5) + ') — raise Max to grow'
+        : '= avg ' + sg(uAvgN, 5) + ' × burst ' + sg(burstN) + ' (below your Max ' + (uMaxN > 0 ? sg(uMaxN, 5) : '∞') + ')',
+      peakColor,
+      onWork: this.onWork, onTier: this.onTier,
+      auditName: am ? (am.name || 'Model ' + (auditIdx + 1)) : '—',
+      audit,
+      onCluster: this.onCluster, onEff: this.onEff, onModel: this.onModel,
+      addModel: this.addModel, removeModel: this.removeModel, onRow: this.onRow,
+      addFromLibrary: this.addFromLibrary, onPower: this.onPower, onNim: this.onNim,
+      loadPreset: this.loadPreset
+    };
+  }
+}
+</script>
+{% endraw %}
+</body>
+</html>
